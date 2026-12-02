@@ -1,69 +1,255 @@
-# Cloud-Native-RS
+# Procesamiento de EO Datacubes
 
-Este repositorio contiene una implementación paso a paso de **Regularización de Cubos de Datos de Observación de la Tierra** (Sentinel-2 L2A) orientada al análisis agrícola y posterior uso en Aprendizaje Automático (ML). El área de estudio se localiza en el Valle Central de la Región del Maule, Chile.
+Este repositorio presenta un flujo de trabajo reproducible para la **regularización de datacubes de Observación de la Tierra**, utilizando imágenes **Sentinel-2 L2A** y preparándolas para aplicaciones de Aprendizaje Automático.
 
-El flujo de trabajo se divide en:
+El área de estudio corresponde al Valle Central de la Región del Maule, Chile.
 
-### 1. Configuración de Entorno y Clúster de Cómputo
-* **Propósito:** Automatizar la detección del entorno (Google Colab vs. Local) e instalar dependencias geoespaciales avanzadas (`odc-stac`, `pystac-client`, `rioxarray`, entre otras).
-* **Clúster Paralelo:** Inicialización de un cliente local de **Dask** configurado para optimizar el uso de memoria RAM y acelerar los cómputos masivos mediante evaluación diferida (*lazy evaluation*).
+> **Nota:** El notebook está diseñado para ejecutarse en Google Colab o en un entorno local con dependencias geoespaciales configuradas.
 
-### 2. Consulta Espacio-Temporal en Catálogos STAC
-* **Propósito:** Búsqueda y filtrado de metadatos de la colección `sentinel-2-c1-l2a` (Element84 Earth Search en AWS S3) bajo el estándar abierto **STAC**.
-* **Parámetros:** Delimitación de un área de interés (BBox agrícola en el Maule) y un período temporal completo (`2023-03-01` a `2024-03-31`) con un filtro de nubosidad menor al 45%.
-* **Diagnóstico:** Evaluación de la irregularidad temporal nativa de la adquisición de las imágenes (intervalo promedio de ~8.2 días con brechas de hasta 45 días).
+## Contenido
 
-### 3. Armonización Espacial mediante odc-stac
-* **Propósito:** Integrar múltiples bandas espectrales que nativamente tienen resoluciones espaciales heterogéneas (10 m y 20 m) en una grilla única.
-* **Procesamiento:** Reproyección al sistema métrico `EPSG:32719` (UTM 19S) a una resolución unificada de **10 metros**.
-* **Remuestreo:** Aplicación de interpolación bilineal para reflectancias continuas y vecino más cercano (*nearest*) para la máscara de clasificación de escena (`SCL`).
-* **Consolidación:** Fusión de escenas solapadas adquiridas el mismo día solar (`groupby="solar_day"`).
+- [Objetivo](#objetivo)
+- [Flujo de trabajo](#flujo-de-trabajo)
+- [Acceso rápido](#acceso-rápido)
+- [Tecnologías](#tecnologías)
+- [Requisitos](#requisitos)
+- [Uso](#uso)
+- [Estructura de datos](#estructura-de-datos)
+- [Validaciones](#validaciones)
+- [Limitaciones](#limitaciones)
+- [Contribuciones](#contribuciones)
+- [Autor](#autor)
 
-### 4. Calibración Radiométrica y Enmascaramiento Atmosférico
-* **Propósito:** Garantizar que cada píxel represente valores físicos reales y válidos de reflectancia en superficie (BOA).
-* **Procesamiento:** Aplicación del factor de escala y el *offset* radiométrico de Sentinel-2. Enmascaramiento estricto de nubes, sombras de nubes, cirros y nieve mediante la capa categórica `SCL`.
-* **Índices Agronómicos:** Cálculo vectorizado de los índices de vigor vegetal (**NDVI**) y contenido hídrico (**NDMI**).
+## Objetivo
 
-### 5. Armonización y Suavizado Temporal
-* **Propósito:** Convertir la serie irregular en una serie temporal continua, equidistante y libre de vacíos (*gap-free*).
-* **Discretización:** Agregación temporal en ventanas constantes de **16 días** mediante la mediana por píxel.
-* **Imputación (*Gap-Filling*):** Interpolación lineal para rellenar vacíos causados por nubes persistentes y propagación de valores en los bordes temporales (`bfill`/`ffill`).
-* **Suavizado Fenológico:** Aplicación del filtro polinómico de **Savitzky-Golay** en el eje temporal para eliminar ruidos de alta frecuencia sin perder la magnitud ni la fecha del pico máximo de desarrollo del cultivo.
+El notebook transforma adquisiciones Sentinel-2 adquiridas irregularmente en una serie temporal uniforme y libre de datos faltantes, armonizada espacialmente y estructurada para análisis clásicos o aprendizaje profundo.
 
-### 6. Validación de Integridad y Estructuración Tensorial para ML/DL
-* **Propósito:** Validar formalmente el cubo regular generado y reestructurarlo para alimentar modelos predictivos.
-* **Validaciones:** Comprobación estricta de ausencia total de nulos (`NaN`) e infinitos, y verificación de la equidistancia exacta de 16 días.
-* **Estructuras Generadas:**
-  * **Formato Tabular 2D `(N_píxeles, Bandas × Tiempo)`:** Estructura óptima para algoritmos clásicos de machine learning (Random Forest, XGBoost, K-Means).
-  * **Formato Secuencial 3D `(N_píxeles, Tiempo, Bandas)`:** Formato tensorial requerido por redes neuronales secuenciales (LSTM, 1D-CNN, Transformers).
-* **Aplicación:** Demostración práctica mediante la segmentación y zonificación agro-fenológica no supervisada del territorio utilizando **K-Means**.
+Los procesos incluyen:
 
-## Notebook principal
+- Consulta de escenas Sentinel-2 mediante un catálogo STAC.
+- Reproyección y resolución espacial uniforme.
+- Corrección radiométrica y enmascaramiento atmosférico.
+- Regularización temporal y interpolación de vacíos.
+- Cálculo de índices espectrales.
+- Validación espacial y temporal del datacube.
+- Preparación de matrices para modelos ML/DL.
 
-- [`regularizacion_cubos_datos.ipynb`](./regularizacion_cubos_datos.ipynb): procesamiento, análisis y regularización de cubos de datos.
+## Flujo de trabajo
 
-## Tecnologías utilizadas
+### 1. Configuración del entorno
+
+Detecta automáticamente si el notebook se ejecuta en Google Colab o localmente y configura las dependencias necesarias.
+
+Se utilizan herramientas como:
+
+- `odc-stac`
+- `pystac-client`
+- `rioxarray`
+- `xarray`
+- `Dask`
+- `NumPy`
+- `Scikit-learn`
+
+Dask permite evaluar los datos de forma diferida y distribuir los cálculos en memoria mediante un cliente local.
+
+### 2. Consulta espacio-temporal mediante STAC
+
+Las imágenes se buscan en la colección `sentinel-2-c1-l2a` de Element84 Earth Search sobre AWS.
+
+La consulta utiliza:
+
+- Área de interés agrícola en el Valle Central del Maule.
+- Período: `2023-03-01` a `2024-03-31`.
+- Cobertura nubosa máxima: `45%`.
+- Sistema métrico de salida: `EPSG:32719` (WGS 84 / UTM zona 19S).
+- Resolución espacial: `10 metros`.
+
+Las adquisiciones originales presentan intervalos irregulares, con un intervalo promedio aproximado de **8.2 días** y brechas de hasta **45 días**.
+
+### 3. Armonización espacial con `odc-stac`
+
+Las bandas Sentinel-2 poseen resoluciones espaciales distintas, principalmente 10 y 20 metros.
+
+El cubo se armoniza mediante:
+
+- Reproyección a `EPSG:32719`.
+- Resolución uniforme de 10 metros.
+- Interpolación bilineal para bandas espectrales continuas.
+- Vecino más cercano (`nearest`) para la máscara categórica `SCL`.
+- Fusión de escenas adquiridas el mismo día solar con `groupby="solar_day"`.
+
+### 4. Calibración radiométrica y enmascaramiento
+
+Se aplican el factor de escala y el offset radiométrico de Sentinel-2 para recuperar valores de reflectancia en superficie.
+
+La máscara `SCL` excluye:
+
+- Nubes.
+- Sombras de nubes.
+- Cirros.
+- Nieve.
+- Datos sin datos.
+
+Posteriormente se calculan índices espectrales vectorizados:
+
+- **NDVI:** vigor vegetal.
+- **NDMI:** contenido hídrico.
+
+$$
+NDVI = \frac{NIR-Red}{NIR+Red}
+$$
+
+$$
+NDMI = \frac{NIR-SWIR1}{NIR+SWIR1}
+$$
+
+### 5. Regularización temporal
+
+La serie irregular se transforma en una serie equidistante de intervalos constantes.
+
+- Ventanas temporales: **16 días**.
+- Agregación: mediana por píxel.
+- Interpolación lineal para rellenar vacíos.
+- Propagación hacia adelante o atrás en los bordes temporales.
+- Suavizado temporal con filtro `Savitzky-Golay`.
+
+El suavizado reduce ruido de alta frecuencia sin eliminar completamente los máximos fenológicos ni desplazar significativamente su fecha.
+
+### 6. Validación y preparación para ML/DL
+
+El cubo regular se valida antes de su exportación:
+
+- Ausencia de valores `NaN`.
+- Ausencia de valores infinitos.
+- Equidistancia temporal de exactamente 16 días.
+- Consistencia de las dimensiones espaciales y temporales.
+- Consistencia de las bandas disponibles.
+
+Se generan las siguientes representaciones:
+
+| Formato | Dimensiones | Uso principal |
+|---|---:|---|
+| Tabular | `(N_píxeles, Bandas × Tiempo)` | Random Forest, XGBoost, K-Means |
+| Secuencial | `(N_píxeles, Tiempo, Bandas)` | LSTM, 1D-CNN, Transformers |
+| Cubo xarray | `(Tiempo, Latitud, Longitud, Bandas)` | Visualización y análisis geoespacial |
+
+Como demostración, el notebook aplica **K-Means** para generar una zonificación agro-fenológica no supervisada.
+
+## Acceso rápido
+
+- [`regularizacion_cubos_datos.ipynb`](./regularizacion_cubos_datos.ipynb) — notebook principal.
+
+## Tecnologías
 
 - Python
 - Jupyter Notebook
 - Google Colaboratory
-- Bibliotecas de análisis y visualización de datos
+- STAC
+- `odc-stac`
+- `pystac-client`
+- `rioxarray`
+- `xarray`
+- Dask
+- Scikit-learn
+- Matplotlib
+
+## Requisitos
+
+Se recomienda utilizar Python 3.10 o posterior.
+
+Para ejecutar el notebook localmente:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install jupyter odc-stac pystac-client rioxarray xarray dask distributed \
+            numpy pandas matplotlib scikit-learn
+jupyter notebook
+```
+
+En Windows, active el entorno virtual con:
+
+```bash
+.venv\Scripts\activate
+```
+
+Si el notebook ya incluye la instalación automática de dependencias para Colab, se puede ejecutar directamente desde Google Colaboratory sin crear un entorno local.
 
 ## Uso
 
-1. Clona el repositorio:
-   ```bash
-   git clone https://github.com/Zelaznog-J/cloud-native-rs.git
-   cd cloud-native-rs
-   ```
+### Google Colab
 
-2. Instala Jupyter o abre el repositorio en Google Colab.
+1. Abra el notebook `regularizacion_cubos_datos.ipynb`.
+2. Cargue el notebook en Google Colaboratory.
+3. Ejecuta las celdas en orden.
+4. Autorice las consultas a servicios externos si se solicita.
+5. Modifique el área de interés o las fechas según corresponda.
 
-3. Ejecuta las celdas de `regularizacion_cubos_datos.ipynb` en orden.
+### Entorno local
+
+```bash
+git clone https://github.com/Zelaznog-J/regularization-EOdatacubes.git
+cd regularization-EOdatacubes
+python -m venv .venv
+source .venv/bin/activate
+pip install jupyter odc-stac pystac-client rioxarray xarray dask distributed \
+            numpy pandas matplotlib scikit-learn
+jupyter notebook
+```
+
+A continuación, abra `regularizacion_cubos_datos.ipynb` y ejecútelo secuencialmente.
+
+## Estructura de datos
+
+El proceso no modifica las adquisiciones originales: construye un cubo derivado con dimensiones armonizadas.
+
+Ejemplo conceptual:
+
+```text
+Dimensiones:
+- time: fechas regulares cada 16 días
+- y: filas espaciales
+- x: columnas espaciales
+- band: bandas espectrales e índices
+
+Tamaño aproximado:
+- Resolución espacial: 10 m
+- CRS: EPSG:32719
+- Cobertura temporal: 2023-03-01 a 2024-03-31
+- Intervalo temporal: 16 días
+```
+
+Los resultados finales pueden adaptarse a formatos tabulares, secuenciales o rásters, según el modelo o aplicación.
+
+## Validaciones
+
+Antes de exportar o utilizar los datos, se recomienda comprobar:
+
+- Cobertura espacial del área de interés.
+- Ausencia de `NaN` e infinitos.
+- Dimensiones consistentes.
+- Intervalos temporales constantes.
+- Distribución de valores radiométricos.
+- Cobertura nubosa efectiva después del enmascaramiento.
+- Impacto del llenado temporal en regiones con brechas largas.
+
+## Limitaciones
+
+- El cubo depende de la disponibilidad y calidad de los catálogos STAC externos.
+- Una nubosidad persistente puede requerir interpolación durante períodos prolongados.
+- Las ventanas de 16 días pueden combinar condiciones fenológicas diferentes.
+- Las máscaras `SCL` pueden contener errores de clasificación.
+- El suavizado puede alterar valores extremos o generar señales artificiales.
+- Los resultados son específicos de la zona y fechas seleccionadas.
 
 ## Contribuciones
 
-Las contribuciones son bienvenidas. Abre un issue o envía un pull request con tus sugerencias.
+Las contribuciones son bienvenidas.
+
+1. Cree una rama para la modificación.
+2. Realice cambios claros y documentados.
+3. Ejecute el notebook o una prueba equivalente.
+4. Abra un issue o envíe un pull request.
 
 ## Autor
 
